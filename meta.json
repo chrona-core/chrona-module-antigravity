@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "title": "Antigravity",
+  "titleZh": "Antigravity",
+  "description": "通过本机 Antigravity CLI 运行对话。",
+  "descriptionEn": "Run conversations through a local Antigravity CLI.",
+  "category": "Providers",
+  "categoryZh": "执行提供方",
+  "icon": "terminal"
+}

@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { stageModuleMaterial } from "../chrona-module-pi/dependencies";
 import { providerManifest } from "../chrona-provider-kit/src/shell/manifest";
@@ -15,13 +15,22 @@ export async function buildModule(directory: string) {
     target: "bun", outdir: directory, minify: true, external: ["chrona"] });
   if (!bundle.success) throw new AggregateError(bundle.logs, "Antigravity module build failed");
   await Promise.all([
+    copyFile(join(import.meta.dir, "meta.json"), join(directory, "meta.json")),
     writeFile(join(directory, "module.json"), JSON.stringify(manifest, null, 2) + "\n"),
     writeFile(join(directory, "index.ts"), 'import "./runtime.js";\n'),
     writeFile(join(directory, "test-entry.ts"), 'import "./material-test.js";\n'),
     writeFile(join(directory, "THIRD-PARTY-NOTICES.txt"), await readFile(join(import.meta.dir, "../Chrona/LICENSE"), "utf8")),
   ]);
   return stageModuleMaterial(directory, { artifacts: ["runtime.js", "material-test.js", "THIRD-PARTY-NOTICES.txt"],
-    build: { commands: ["bun run build"], toolchain: `Bun ${Bun.version}`, target: "bun" } });
+    build: { commands: [], toolchain: `Bun ${Bun.version}`, target: "bun" } });
 }
 
-if (import.meta.main) await buildModule(resolve(process.argv[2] ?? join(import.meta.dir, "dist/module")));
+if (import.meta.main) {
+  const release = process.argv[2] === "--release";
+  const directory = resolve(release ? join(import.meta.dir, "dist/module") : process.argv[2] ?? join(import.meta.dir, "dist/module"));
+  const material = await buildModule(directory);
+  if (release) {
+    const paths = ["chrona-material.json", ...material.source, ...material.artifacts.map(artifact => artifact.path)];
+    await Promise.all(paths.filter(path => path !== "meta.json").map(path => copyFile(join(directory, path), join(import.meta.dir, path))));
+  }
+}
