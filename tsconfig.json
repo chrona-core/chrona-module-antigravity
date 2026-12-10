@@ -1,0 +1,4 @@
+{
+  "compilerOptions": { "target": "ESNext", "module": "Preserve", "moduleResolution": "Bundler", "strict": true, "skipLibCheck": true, "noEmit": true, "types": ["bun-types"], "paths": { "@/generated/prisma/*": ["../Chrona/packages/db/src/generated/prisma/*"] } },
+  "include": ["*.ts"]
+}
