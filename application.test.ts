@@ -32,7 +32,7 @@ const update = (sid, text) => send({ method: "session/update", params: { session
   update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
 const select = (id, currentValue, values) => ({ id, type: "select", currentValue, options: values.map(value => ({ value, name: value })) });
 let configOptions = [select("mode", "auto", ["default", "auto"]), select("model", "fixture", ["fixture", "selected"]), select("thought_level", "high", ["low", "high"])];
-let prompt, resume = false, waiting = false;
+let prompt, resume = false, waiting = false, cancelling = false;
 for await (const line of createInterface({ input: process.stdin })) {
   const frame = JSON.parse(line);
   const { method, id, params } = frame;
@@ -64,20 +64,29 @@ for await (const line of createInterface({ input: process.stdin })) {
     update(sessionId, resume ? "Resumed" : "Started");
     waiting = params.prompt[0].text === "Wait";
     if (params.prompt[0].text === "Wait to steer") continue;
+    if (params.prompt[0].text !== "No tool details") send({ method: "session/update", params: { sessionId, update: {
+      sessionUpdate: "tool_call", toolCallId: "file-edit", title: "Edit notes.md", kind: "edit", locations: [{ path: "notes.md" }],
+    } } });
     send({ id: "permission", method: "session/request_permission", params: { sessionId,
-      toolCall: { toolCallId: "file-edit", title: "Edit notes.md", kind: "edit", locations: [{ path: "notes.md" }] },
+      toolCall: { toolCallId: "file-edit" },
       options: [ { optionId: "reject-once-7", name: "Reject once", kind: "reject_once" },
         { optionId: "allow-once-19", name: "Allow once", kind: "allow_once" } ] } });
   } else if (id === "permission") {
     const outcome = frame.result.outcome;
+    if (cancelling) {
+      if (outcome.outcome !== "cancelled") process.exit(18);
+      update(sessionId, " cancelled");
+      reply(prompt, { stopReason: "cancelled" });
+      continue;
+    }
     if (outcome.outcome === "selected" && outcome.optionId === "allow-once-19") update(sessionId, " allowed");
+    else if (outcome.outcome === "selected" && outcome.optionId === "reject-once-7") update(sessionId, " denied");
     else if (outcome.outcome === "cancelled") update(sessionId, " turn");
     else process.exit(14);
     if (!waiting) reply(prompt, { stopReason: "end_turn" });
   } else if (method === "session/cancel") {
     if (params.sessionId !== sessionId || id !== undefined) process.exit(15);
-    update(sessionId, " cancelled");
-    reply(prompt, { stopReason: "cancelled" });
+    cancelling = true;
   } else process.exit(16);
 }
 `;
@@ -106,13 +115,14 @@ test.skipIf(process.platform === "win32")("[AGY-001] [AGY-002] [AGY-003] [AGY-00
   const registrations: ReturnType<typeof agentProviderRegisterInput.parse>[] = [], events: unknown[] = [];
   const pending = new Map<string, ReturnType<typeof Promise.withResolvers<{ decision: "cancel" }>>>();
   let holdPermission = false;
+  let immediateAnswer: { decision: "cancel" } | { decision: "submit"; value: number } = { decision: "cancel" };
   const open = (executable = command) => createApplication(data, async (target, args) => {
     if (target === "agent.register") registrations.push(agentProviderRegisterInput.parse(args));
     else if (target === "runtime-callback.event") {
       const event = runtimeEventSchema.parse(args.event);
       events.push(event);
       if (event.kind === "question") {
-        if (!holdPermission) return { decision: "cancel" };
+        if (!holdPermission) return immediateAnswer;
         const answer = Promise.withResolvers<{ decision: "cancel" }>();
         pending.set(event.requestId, answer);
         return answer.promise;
@@ -155,6 +165,11 @@ test.skipIf(process.platform === "win32")("[AGY-001] [AGY-002] [AGY-003] [AGY-00
   const first = await start("Start", null);
   expect((await settled(first)).outcome).toMatchObject({ outcome: "finished", sessionId });
   expect(events).toContainEqual(expect.objectContaining({ kind: "settled", operationId: first }));
+  immediateAnswer = { decision: "submit", value: 0 };
+  const unknown = await start("No tool details", null, join(root, "unknown-tool"));
+  expect((await settled(unknown)).outcome).toMatchObject({ outcome: "finished", sessionId });
+  expect(events).toContainEqual(expect.objectContaining({ kind: "question", value: expect.objectContaining({ message: "Tool call file-edit" }) }));
+  expect(await app.handle("transcript", { sessionDir: join(root, "unknown-tool"), limit: 1 })).toMatchObject([{ text: "Started denied" }]);
   await app.stop();
   app = await open();
   expect(await app.handle("transcript", { sessionDir, limit: 1, page: true })).toMatchObject({ items: [{ text: "Started turn" }] });

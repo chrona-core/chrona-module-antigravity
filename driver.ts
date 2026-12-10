@@ -20,8 +20,13 @@ const init = z.object({ protocolVersion: z.literal(1), agentCapabilities: z.obje
 const textUpdate = z.object({ sessionId: z.string(), update: z.object({ sessionUpdate: z.literal("agent_message_chunk"),
   content: z.object({ type: z.literal("text"), text: z.string() }) }) });
 const stopReason = z.object({ stopReason: z.string() });
-const permissionRequest = z.object({ sessionId: z.string(), toolCall: z.object({ title: z.string().min(1), kind: z.string().optional(),
-  rawInput: z.json().optional(), locations: z.array(z.object({ path: z.string() })).optional() }),
+const toolCallDetails = z.object({ toolCallId: z.string().min(1), title: z.string().nullish(), kind: z.string().nullish(),
+  rawInput: z.json().optional(), locations: z.array(z.object({ path: z.string() })).nullish() });
+function mergeToolCall(previous: z.infer<typeof toolCallDetails> | undefined, update: z.infer<typeof toolCallDetails>) {
+  return { ...previous, ...Object.fromEntries(Object.entries(update).filter(([, value]) => value != null)), toolCallId: update.toolCallId };
+}
+const toolUpdate = z.object({ sessionId: z.string(), update: toolCallDetails.extend({ sessionUpdate: z.enum(["tool_call", "tool_call_update"]) }) });
+const permissionRequest = z.object({ sessionId: z.string(), toolCall: toolCallDetails,
   options: z.array(z.object({ optionId: z.string().min(1), name: z.string().min(1) })).min(1).max(30) });
 export const runOptions = z.strictObject({ model: z.string().min(1).max(500).optional(), thinking: z.string().min(1).max(64).optional() });
 
@@ -93,23 +98,34 @@ export function createDriver({ command, workspace, receipts, helperPath }: {
     let cancelled = false;
     let acceptingFollowUps = false;
     const followUps = new Set<Promise<unknown>>();
+    const toolCalls = new Map<string, z.infer<typeof toolCallDetails>>();
     let aborting: Promise<void> | undefined;
     beforeLaunch();
     const rpc = connectAcp(launcher.launch(command, args, { ...options, cwd,
       ...(deadline < Infinity ? { timeoutMs: Math.min(2_147_483_647, Math.max(1, deadline - Date.now())) } : {}),
     }), raw => {
       const event = textUpdate.safeParse(raw);
-      if (prompting && event.success && event.data.sessionId === sessionId) onText(event.data.update.content.text);
+      if (!prompting) return;
+      if (event.success && event.data.sessionId === sessionId) onText(event.data.update.content.text);
+      const update = toolUpdate.safeParse(raw);
+      if (update.success && update.data.sessionId === sessionId) {
+        const { sessionUpdate: _, ...fields } = update.data.update;
+        const previous = toolCalls.get(fields.toolCallId);
+        if (!previous && toolCalls.size >= 100) toolCalls.delete(toolCalls.keys().next().value!);
+        toolCalls.set(fields.toolCallId, mergeToolCall(previous, fields));
+      }
     }, async (raw, signal) => {
       const request = permissionRequest.safeParse(raw);
       if (!prompting || !request.success || request.data.sessionId !== sessionId || Date.now() >= deadline) return { outcome: "cancelled" };
-      const { toolCall, options } = request.data;
-      const details = [toolCall.kind, toolCall.title, ...new Set(toolCall.locations?.map(location => location.path)),
+      const { options } = request.data;
+      const toolCall = mergeToolCall(toolCalls.get(request.data.toolCall.toolCallId), request.data.toolCall);
+      const details = [toolCall.kind, toolCall.title?.trim() || `Tool call ${toolCall.toolCallId}`, ...new Set(toolCall.locations?.map(location => location.path)),
         toolCall.rawInput == null ? undefined : JSON.stringify(toolCall.rawInput)].filter(Boolean).join("\n");
       const answer = await ask({ method: "select", title: "Antigravity permission request", message: redact(details, [], 2000).slice(0, 2000),
         options: options.map(option => redact(option.name, [], 300).slice(0, 300)),
         timeoutMs: Math.min(300_000, Math.max(1, deadline - Date.now())) }, signal);
-      const option = answer.decision === "submit" && typeof answer.value === "number" ? options[answer.value] : undefined;
+      const option = !signal.aborted && Date.now() < deadline && answer.decision === "submit" && typeof answer.value === "number"
+        ? options[answer.value] : undefined;
       return option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" };
     });
 

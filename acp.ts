@@ -25,6 +25,7 @@ export function connectAcp(child: Child, update: (params: unknown) => void,
   let ended: Error | undefined;
   let stopping: Promise<void> | undefined;
   const permissions = new AbortController();
+  const pendingPermissions = new Set<number | string>();
 
   function fail(error: Error) {
     if (ended) return;
@@ -38,9 +39,15 @@ export function connectAcp(child: Child, update: (params: unknown) => void,
     stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
   }
   async function answerPermission(id: number | string, params: unknown) {
+    if (pendingPermissions.has(id)) return;
+    pendingPermissions.add(id);
     let outcome: PermissionOutcome = cancelledPermission;
-    if (!permissions.signal.aborted && permission) outcome = await permission(params, permissions.signal);
-    if (!ended && !stopping) send({ id, result: { outcome: permissions.signal.aborted ? cancelledPermission : outcome } });
+    try {
+      if (!permissions.signal.aborted && permission) outcome = await permission(params, permissions.signal);
+      if (pendingPermissions.has(id) && !ended && !stopping) {
+        send({ id, result: { outcome: permissions.signal.aborted ? cancelledPermission : outcome } });
+      }
+    } finally { pendingPermissions.delete(id); }
   }
   stdin.on("error", () => fail(new Error("Antigravity ACP stdin failed")));
   const lines = createInterface({ input: stdout });
@@ -90,6 +97,8 @@ export function connectAcp(child: Child, update: (params: unknown) => void,
     cancel(sessionId: string) {
       permissions.abort();
       send({ method: "session/cancel", params: { sessionId } });
+      for (const id of pendingPermissions) send({ id, result: { outcome: cancelledPermission } });
+      pendingPermissions.clear();
     },
     stop() {
       return stopping ??= (async () => {

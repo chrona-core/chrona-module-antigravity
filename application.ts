@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-import { providerAnswerSchema, type ProviderEvents } from "@chrona/contracts/steward";
 import { mkdir, realpath } from "node:fs/promises";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
@@ -58,21 +56,6 @@ export async function createApplication(data: string, call: RuntimeCall, {
       return healthState(error instanceof z.ZodError ? "Antigravity returned an incompatible ACP response." : redact(String(error), [], 300));
     }
   }
-  async function question(callbacks: string, value: Parameters<ProviderEvents["question"]>[0], signal: AbortSignal) {
-    if (signal.aborted) return { decision: "cancel" } as const;
-    const requestId = randomUUID();
-    const interrupt = () => {
-      void bridge.event(callbacks, { kind: "interrupt", requestId }).catch(error => report("permission_interrupt_failed", error));
-    };
-    signal.addEventListener("abort", interrupt, { once: true });
-    try {
-      const answer = await bridge.event(callbacks, { kind: "question", requestId, value });
-      return signal.aborted ? { decision: "cancel" } as const : providerAnswerSchema.parse(answer);
-    } catch (error) {
-      report("permission_question_failed", error);
-      return { decision: "cancel" } as const;
-    } finally { signal.removeEventListener("abort", interrupt); }
-  }
   async function publish(id: string, outcome: RemoteOutcome, callbacks: string) {
     await bridge.event(callbacks, { kind: "settled", operationId: id, outcome });
   }
@@ -118,7 +101,7 @@ export async function createApplication(data: string, call: RuntimeCall, {
         launched = true;
       }, chunk => {
         entry.text += chunk;
-      }, (value, signal) => question(callbacks, value, signal));
+      }, (value, signal) => bridge.question(callbacks, value, signal, report));
     });
     entry.done = entry.turn.then(async turn => {
       if (!turn) return;

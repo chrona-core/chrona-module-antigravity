@@ -14,4 +14,4 @@ bun run build
 bun test ./dist/module/test-entry.ts
 ```
 
-When preparing a Git release for Store, run `bun run build --release`. Commit the generated root material, including its manifest and checksums, with the source revision used for the build. Store owners need a read-only credential for this private repository.
+When preparing a Git release for Store, run `bun run build --release`. Commit the generated root material, including its manifest and checksums, with the source revision used for the build.

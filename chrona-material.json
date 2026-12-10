@@ -9,11 +9,11 @@
   "artifacts": [
     {
       "path": "material-test.js",
-      "sha256": "3d7fe7389049cffd1e2211932037197d40e9eb9e913c5b9781a6ad096c69ab80"
+      "sha256": "22bf6c363ed2435ea1dd6efb6992cdb8c054023b6e2184171d58c173ae389271"
     },
     {
       "path": "runtime.js",
-      "sha256": "c8536d478c8ee4e751eaa978eea4f8f917d888ed0ce83fe76a6ee9dc2cc3f956"
+      "sha256": "dbb6bfd40552e7f2b6ebff3e382b782afc64f59a0fac44c16391c50506557944"
     },
     {
       "path": "THIRD-PARTY-NOTICES.txt",
