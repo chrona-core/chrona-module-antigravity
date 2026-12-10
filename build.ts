@@ -14,12 +14,23 @@ export async function buildModule(directory: string) {
   const bundle = await Bun.build({ entrypoints: [join(import.meta.dir, "runtime.ts"), join(import.meta.dir, "material-test.ts")],
     target: "bun", outdir: directory, minify: true, external: ["chrona"] });
   if (!bundle.success) throw new AggregateError(bundle.logs, "Antigravity module build failed");
+  const [chronaLicense, zodLicense] = await Promise.all([
+    readFile(join(import.meta.dir, "../Chrona/LICENSE"), "utf8"),
+    readFile(join(import.meta.dir, "node_modules/zod/LICENSE"), "utf8"),
+  ]);
   await Promise.all([
     copyFile(join(import.meta.dir, "meta.json"), join(directory, "meta.json")),
     writeFile(join(directory, "module.json"), JSON.stringify(manifest, null, 2) + "\n"),
     writeFile(join(directory, "index.ts"), 'import "./runtime.js";\n'),
     writeFile(join(directory, "test-entry.ts"), 'import "./material-test.js";\n'),
-    writeFile(join(directory, "THIRD-PARTY-NOTICES.txt"), await readFile(join(import.meta.dir, "../Chrona/LICENSE"), "utf8")),
+    writeFile(join(directory, "THIRD-PARTY-NOTICES.txt"), `Chrona
+
+${chronaLicense.trimEnd()}
+
+Zod
+
+${zodLicense.trimEnd()}
+`),
   ]);
   return stageModuleMaterial(directory, { artifacts: ["runtime.js", "material-test.js", "THIRD-PARTY-NOTICES.txt"],
     build: { commands: [], toolchain: `Bun ${Bun.version}`, target: "bun" } });
