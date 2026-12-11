@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
-import type { localProcessLauncher } from "../chrona-provider-kit/src/transport/local";
+import type { localProcessLauncher } from "@chrona/provider-kit/transport/local";
 
 type Child = ReturnType<ReturnType<typeof localProcessLauncher>["launch"]>;
 type Frame = { jsonrpc?: string; id?: number | string; method?: string; params?: unknown; result?: unknown; error?: { code?: number } };
@@ -24,7 +24,7 @@ export function connectAcp(child: Child, update: (params: unknown) => void,
   let nextId = 0;
   let ended: Error | undefined;
   let stopping: Promise<void> | undefined;
-  const permissions = new AbortController();
+  let permissions = new AbortController();
   const pendingPermissions = new Set<number | string>();
 
   function fail(error: Error) {
@@ -41,13 +41,12 @@ export function connectAcp(child: Child, update: (params: unknown) => void,
   async function answerPermission(id: number | string, params: unknown) {
     if (pendingPermissions.has(id)) return;
     pendingPermissions.add(id);
+    const signal = permissions.signal;
     let outcome: PermissionOutcome = cancelledPermission;
     try {
-      if (!permissions.signal.aborted && permission) outcome = await permission(params, permissions.signal);
-      if (pendingPermissions.has(id) && !ended && !stopping) {
-        send({ id, result: { outcome: permissions.signal.aborted ? cancelledPermission : outcome } });
-      }
-    } finally { pendingPermissions.delete(id); }
+      if (!signal.aborted && permission) outcome = await permission(params, signal);
+      if (!signal.aborted && pendingPermissions.has(id) && !ended && !stopping) send({ id, result: { outcome } });
+    } finally { if (!signal.aborted) pendingPermissions.delete(id); }
   }
   stdin.on("error", () => fail(new Error("Antigravity ACP stdin failed")));
   const lines = createInterface({ input: stdout });
@@ -94,6 +93,7 @@ export function connectAcp(child: Child, update: (params: unknown) => void,
         pending.delete(id);
       }
     },
+    resetPermissions() { permissions = new AbortController(); },
     cancel(sessionId: string) {
       permissions.abort();
       send({ method: "session/cancel", params: { sessionId } });

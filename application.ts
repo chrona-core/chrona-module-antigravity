@@ -1,11 +1,13 @@
+import { createOutput } from "@chrona/provider-kit/shell/output";
 import { mkdir, realpath } from "node:fs/promises";
 import { homedir, hostname, platform } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { createOperations, digestOf, openTranscriptStore, ProviderError, redact, runtimeBridge,
-  type RemoteOutcome, type RuntimeCall } from "../chrona-provider-kit/src";
-import { createDirectoryBrowser } from "../chrona-provider-kit/src/transport/directories";
-import { directoryArgs } from "../chrona-provider-kit/src/transport/remote-protocol";
+  type RemoteOutcome, type RuntimeCall } from "@chrona/provider-kit";
+import { createDirectoryBrowser } from "@chrona/provider-kit/transport/directories";
+import { createPreviewBridge, readPreview } from "@chrona/provider-kit/transport/preview-bridge";
+import { directoryArgs } from "@chrona/provider-kit/transport/remote-protocol";
 import { createDriver, runOptions } from "./driver";
 import { endpoints, registration } from "./schema";
 
@@ -22,6 +24,7 @@ export async function createApplication(data: string, call: RuntimeCall, {
   const root = await realpath(data);
   const workspace = join(root, "workspaces"), receipts = join(root, "receipts");
   const directories = await createDirectoryBrowser(home);
+  const previews = createPreviewBridge();
   await Promise.all([workspace, receipts].map(path => mkdir(path, { recursive: true, mode: 0o700 })));
   const driver = createDriver({ command, workspace, receipts, helperPath });
   const operations = createOperations(join(root, "operations.sqlite"));
@@ -86,22 +89,25 @@ export async function createApplication(data: string, call: RuntimeCall, {
     const entry: Active = { turn: Promise.resolve(undefined), done: Promise.resolve(), text: "", sessionDir };
     active.set(id, entry);
     let launched = false;
+    const output = callbacks ? createOutput(value => bridge.event(callbacks, { kind: "output", value }),
+      error => report("output_delivery_failed", error)) : undefined;
     entry.turn = Promise.resolve().then(async () => {
       const options = runOptions.safeParse(run.providerOptions ?? {});
-      const error = !options.success || run.resources === "minimal" || run.tools?.length || run.extraTools?.length
-        ? "Antigravity conversations do not support Chrona tools"
+      const error = !options.success ? "Invalid Antigravity model or thinking options"
+        : run.resources === "minimal" ? "Antigravity does not support restricted Chrona delegation"
         : run.model && options.data.model && run.model !== options.data.model ? "Antigravity model conflicts with the admitted model"
           : !command ? "Antigravity CLI (agy) was not found on the Chrona host" : null;
       if (error) {
         await settle(id, { outcome: "unavailable", sessionId: null, error }, callbacks);
         return undefined;
       }
-      return driver.start(run, () => {
-        operations.markLaunched(id);
+      return driver.start(run, launchId => {
+        operations.markLaunched(id, launchId);
         launched = true;
       }, chunk => {
         entry.text += chunk;
-      }, (value, signal) => bridge.question(callbacks, value, signal, report));
+        output?.append(chunk);
+      }, (value, signal) => bridge.question(callbacks, value, signal, report), bridge.turn(callbacks, run.tools));
     });
     entry.done = entry.turn.then(async turn => {
       if (!turn) return;
@@ -122,6 +128,7 @@ export async function createApplication(data: string, call: RuntimeCall, {
           outcome = { ...outcome, outcome: "failed", error: "Antigravity transcript could not be saved" };
         }
       }
+      await output?.close();
       entry.text = "";
       await settle(id, outcome, callbacks);
     }).catch(async error => {
@@ -148,6 +155,23 @@ export async function createApplication(data: string, call: RuntimeCall, {
   }
   async function inspect(raw: unknown) {
     const { query, version, args, operationId } = endpoints.inspect.input.parse(raw);
+    if (query === "preview" && version === 2 && operationId) {
+      const { cwd, ...input } = args;
+      const root = z.string().min(1).parse(cwd);
+      const data = await previews.inspect(version, input, async (request, signal) => {
+        const browser = await createDirectoryBrowser(root, [root]);
+        if (browser.defaultCwd !== root || browser.policy.allowedRoots[0] !== root) {
+          throw new ProviderError("forbidden", "Run working directory changed");
+        }
+        const path = resolve(root, request.path);
+        const suffix = relative(root, path);
+        if (suffix === ".." || suffix.startsWith(`..${sep}`) || isAbsolute(suffix)) {
+          throw new ProviderError("forbidden", "File is outside the Run working directory");
+        }
+        return readPreview(browser, { ...request, path, baseDir: undefined }, signal);
+      });
+      return { query, version, data };
+    }
     if (version !== 1 || operationId) throw new ProviderError("invalid", "Unsupported Antigravity inspection");
     switch (query) {
       case "environment":
@@ -171,10 +195,12 @@ export async function createApplication(data: string, call: RuntimeCall, {
     async refresh() { await register(); },
     async stop() {
       closing = true;
+      previews.stop();
       await Promise.allSettled([...active].map(async ([id, entry]) => {
         try { await abort(id); } catch (error) { report("shutdown_stop_failed", error); }
         await entry.done;
       }));
+      await driver.closeIdle();
       operations.close();
     },
     async handle(name: keyof typeof endpoints, raw: unknown) {

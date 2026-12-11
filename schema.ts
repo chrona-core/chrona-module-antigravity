@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { agentInspectOutput, agentProviderRegisterInput, providerInspectInput, runtimeHealthSchema,
   runtimeStartSchema, runtimeTranscriptManifestSchema, runtimeTranscriptSchema } from "@chrona/contracts/steward";
-import { injectInput, operationId, remoteStatus } from "../chrona-provider-kit/src/transport/remote-protocol";
+import { injectInput, operationId, remoteStatus } from "@chrona/provider-kit/transport/remote-protocol";
 
 const operation = z.strictObject({ operationId });
 const page = z.strictObject({ items: runtimeTranscriptSchema, nextCursor: z.string().nullable(), gaps: z.array(z.strictObject({ reason: z.string() })) });
@@ -27,6 +27,7 @@ export const endpoints = {
 export const registration = agentProviderRegisterInput.parse({ id: "antigravity", name: "Antigravity", protocolVersion: 1,
   capabilities: { conversation: true, completion: false, native: false, images: false, interactions: true, resume: true, liveTranscript: true },
   endpoints: { health: "health", start: "start", status: "status", inject: "inject", abort: "abort", release: "release", transcript: "transcript", inspect: "inspect" },
-  inspections: ["models", "environment", "directories"].map(query => ({ query, version: 1, scope: "provider" })),
+  inspections: [...["models", "environment", "directories"].map(query => ({ query, version: 1, scope: "provider" })),
+    { query: "preview", version: 2, scope: "run" }],
   configuration: { tool: "settings" },
 });

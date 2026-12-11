@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { chrona, ModelError, on, onDisconnect, type CallTarget } from "chrona";
-import { mountProviderRuntime } from "../chrona-provider-kit/src";
+import { mountProviderRuntime } from "@chrona/provider-kit";
 import { createApplication } from "./application";
 import { endpoints } from "./schema";
 

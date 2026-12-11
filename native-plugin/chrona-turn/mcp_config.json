@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "chrona": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/bridge.mjs",
+        "mcp"
+      ]
+    }
+  }
+}

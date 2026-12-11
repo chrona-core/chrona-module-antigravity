@@ -1,0 +1,10 @@
+{
+  "chrona-turn": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./bridge.mjs antigravity"
+      }
+    ]
+  }
+}

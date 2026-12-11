@@ -1,4 +1,29 @@
 {
-  "compilerOptions": { "target": "ESNext", "module": "Preserve", "moduleResolution": "Bundler", "strict": true, "skipLibCheck": true, "noEmit": true, "types": ["bun-types"], "paths": { "@/generated/prisma/*": ["../Chrona/packages/db/src/generated/prisma/*"] } },
-  "include": ["*.ts"]
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": [
+      "bun"
+    ],
+    "paths": {
+      "chrona": [
+        "./.chrona/chrona/sdk.d.ts"
+      ],
+      "chrona/*": [
+        "./.chrona/chrona/*.d.ts"
+      ]
+    }
+  },
+  "include": [
+    "*.ts"
+  ],
+  "exclude": [
+    "**/*.test.ts",
+    "**/*.fixture.ts",
+    "playwright.config.ts"
+  ]
 }
