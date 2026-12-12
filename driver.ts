@@ -6,8 +6,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { providerModelsV1, type ProviderEvents } from "@chrona/contracts/steward";
 import { processCapability } from "@chrona/process";
 import { z } from "zod";
-import { digestOf, ProviderError, redact, type RemoteOutcome } from "../chrona-provider-kit/src";
-import { localContext, localProcessLauncher } from "../chrona-provider-kit/src/transport/local";
+import { digestOf, ProviderError, redact, type RemoteOutcome } from "@chrona/provider-kit";
+import { localContext, localProcessLauncher } from "@chrona/provider-kit/transport/local";
+import { createNativeTurnBridge, type TurnCallbacks } from "@chrona/provider-kit/shell/native-turn";
 import { AcpError, connectAcp } from "./acp";
 import type { endpoints } from "./schema";
 
@@ -48,7 +49,37 @@ export function createDriver({ command, workspace, receipts, helperPath }: {
   command: string; workspace: string; receipts: string; helperPath?: string;
 }) {
   const options = { helperPath, env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("CHRONA_"))) };
-  const args = ["acp", "--sandbox", "--disable-telemetry", "--include-default-customizations=false"];
+  const args = ["acp", "--sandbox", "--disable-telemetry"];
+  type Connection = { rpc: ReturnType<typeof connectAcp>; bridge: ReturnType<typeof createNativeTurnBridge>; launchId: string; cwd: string; sessionId?: string; images?: boolean;
+    update?: (raw: unknown) => void; ask?: Parameters<typeof connectAcp>[2]; idle?: ReturnType<typeof setTimeout> };
+  const parked = new Map<string, Connection>();
+  async function close(connection: Connection) {
+    clearTimeout(connection.idle);
+    connection.bridge.close();
+    await connection.rpc.stop();
+  }
+  const pluginList = z.array(z.object({ name: z.string(), version: z.string(), enabled: z.boolean(), mcpServers: z.array(z.string()).optional(), hooks: z.array(z.string()).optional() }));
+  async function assertPlugin() {
+    const child = localProcessLauncher(receipts, randomUUID()).launch(command, ["plugin", "list", "--json"], { ...options, cwd: workspace, timeoutMs: 5000 }, false);
+    child.stdin?.end();
+    child.stderr?.resume();
+    let output = "";
+    try {
+      for await (const chunk of child.stdout!) {
+        output += String(chunk);
+        if (output.length > 200_000) throw new Error("Antigravity plugin list is too large");
+      }
+      const { code } = await child.closed;
+      const listed = code === 0 && pluginList.safeParse(JSON.parse(output)).data;
+      if (listed && listed.some(plugin => plugin.name === "chrona-turn" && plugin.enabled && plugin.version === "1.0.0" &&
+        plugin.hooks?.includes("chrona-turn") && plugin.mcpServers?.includes("chrona"))) return;
+    } catch (error) {
+      console.error(JSON.stringify({ component: "antigravity", event: "plugin_probe_failed", type: (error as Error).name }));
+      child.kill();
+      await child.closed;
+    }
+    throw new ProviderError("conflict", "Install and enable the Chrona turn plugin (chrona-turn 1.0.0) for this Antigravity service profile.");
+  }
   const initialize = async (rpc: ReturnType<typeof connectAcp>) => init.parse(await rpc.request("initialize", {
     protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "chrona", version: "1" },
   }));
@@ -58,6 +89,7 @@ export function createDriver({ command, workspace, receipts, helperPath }: {
     const capability = processCapability(options);
     if (!capability.available) throw new Error(capability.reason ?? "Process supervision unavailable");
     await access(command, constants.X_OK);
+    await assertPlugin();
     const launcher = localProcessLauncher(receipts, randomUUID());
     const rpc = connectAcp(launcher.launch(command, args, { ...options, cwd: workspace, timeoutMs: 20_000 }, false), () => undefined);
     try {
@@ -81,7 +113,7 @@ export function createDriver({ command, workspace, receipts, helperPath }: {
       ? "Host stopped before Antigravity launched" : "Antigravity process stopped. The previous turn outcome is unknown." } : null;
   }
 
-  async function start(run: Run, beforeLaunch: () => void, onText: (text: string) => void, ask: ProviderEvents["question"]) {
+  async function start(run: Run, beforeLaunch: (launchId?: string) => void, onText: (text: string) => void, ask: ProviderEvents["question"], callbacks: TurnCallbacks) {
     const context = await localContext(workspace, digestOf(run.sessionDir));
     const marker = (id: string) => join(context.sessionDir, digestOf(id));
     let sessionId = run.sessionId;
@@ -92,18 +124,39 @@ export function createDriver({ command, workspace, receipts, helperPath }: {
     const deadline = run.deadline ? Date.parse(run.deadline) : Infinity;
     if (Date.now() >= deadline) throw new ProviderError("conflict", "Antigravity deadline elapsed before launch");
     const cwd = run.cwd;
-    const launcher = localProcessLauncher(receipts, run.operationId);
+    const prior = parked.get(run.sessionDir);
+    parked.delete(run.sessionDir);
+    const reused = prior && prior.cwd === cwd && prior.sessionId === sessionId ? prior : undefined;
+    if (prior) clearTimeout(prior.idle);
+    if (prior && !reused) await close(prior);
+    try { await assertPlugin(); }
+    catch (error) { if (reused) await close(reused); throw error; }
     let prompting = false;
     let supportsImages = false;
     let cancelled = false;
+    let expired = false;
+    let retain = false;
     let acceptingFollowUps = false;
     const followUps = new Set<Promise<unknown>>();
     const toolCalls = new Map<string, z.infer<typeof toolCallDetails>>();
     let aborting: Promise<void> | undefined;
-    beforeLaunch();
-    const rpc = connectAcp(launcher.launch(command, args, { ...options, cwd,
-      ...(deadline < Infinity ? { timeoutMs: Math.min(2_147_483_647, Math.max(1, deadline - Date.now())) } : {}),
-    }), raw => {
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    try { beforeLaunch(reused?.launchId); }
+    catch (error) { if (reused) await close(reused); throw error; }
+    const connection = reused ?? (() => {
+      const bridge = createNativeTurnBridge();
+      const launcher = localProcessLauncher(receipts, run.operationId);
+      try {
+        const connection: Connection = { bridge, cwd, launchId: run.operationId,
+          rpc: connectAcp(launcher.launch(command, args, { ...options, cwd, env: { ...options.env, ...bridge.env } }),
+            raw => connection.update?.(raw), (raw, signal) => connection.ask?.(raw, signal) ?? Promise.resolve({ outcome: "cancelled" })) };
+        return connection;
+      } catch (error) { bridge.close(); throw error; }
+    })();
+    const { rpc, bridge } = connection;
+    bridge.bind((run.tools ?? []).map(({ reference: _reference, ...tool }) => tool), { ...callbacks, instructions: async () =>
+      [run.systemPrompt, ...await callbacks.instructions()].filter(Boolean) });
+    connection.update = raw => {
       const event = textUpdate.safeParse(raw);
       if (!prompting) return;
       if (event.success && event.data.sessionId === sessionId) onText(event.data.update.content.text);
@@ -114,9 +167,10 @@ export function createDriver({ command, workspace, receipts, helperPath }: {
         if (!previous && toolCalls.size >= 100) toolCalls.delete(toolCalls.keys().next().value!);
         toolCalls.set(fields.toolCallId, mergeToolCall(previous, fields));
       }
-    }, async (raw, signal) => {
+    };
+    connection.ask = async (raw, signal) => {
       const request = permissionRequest.safeParse(raw);
-      if (!prompting || !request.success || request.data.sessionId !== sessionId || Date.now() >= deadline) return { outcome: "cancelled" };
+      if (!prompting || cancelled || !request.success || request.data.sessionId !== sessionId || Date.now() >= deadline) return { outcome: "cancelled" };
       const { options } = request.data;
       const toolCall = mergeToolCall(toolCalls.get(request.data.toolCall.toolCallId), request.data.toolCall);
       const details = [toolCall.kind, toolCall.title?.trim() || `Tool call ${toolCall.toolCallId}`, ...new Set(toolCall.locations?.map(location => location.path)),
@@ -127,23 +181,26 @@ export function createDriver({ command, workspace, receipts, helperPath }: {
       const option = !signal.aborted && Date.now() < deadline && answer.decision === "submit" && typeof answer.value === "number"
         ? options[answer.value] : undefined;
       return option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" };
-    });
+    };
 
     const done = (async (): Promise<RemoteOutcome> => {
       try {
-        const capabilities = (await initialize(rpc)).agentCapabilities;
-        supportsImages = capabilities.promptCapabilities?.image === true;
-        const prompt = promptContent(run.prompt, run.images, supportsImages);
-        if (run.systemPrompt && !capabilities._meta?.antigravity.systemPrompt.append) {
-          throw new Error("This Antigravity CLI version does not support Chrona system instructions");
+        if (reused) rpc.resetPermissions();
+        else {
+          const { agentCapabilities } = await initialize(rpc);
+          connection.images = agentCapabilities.promptCapabilities?.image === true;
         }
-        const next = session.parse(await rpc.request(sessionId ? "session/resume" : "session/new", {
-          cwd, mcpServers: [], ...(sessionId ? { sessionId } : {}),
-          ...(run.systemPrompt ? { _meta: { antigravity: { systemPrompt: { append: run.systemPrompt } } } } : {}),
-        }));
-        if (sessionId && next.sessionId !== sessionId) throw new Error("Antigravity resumed a different session");
+        supportsImages = connection.images === true;
+        const prompt = promptContent(run.prompt, run.images, supportsImages);
+        const resumeError = "Antigravity could not load this native session. Start a new conversation.";
+        const next = session.parse(sessionId ? await rpc.request("session/resume", { cwd, mcpServers: [], sessionId }).catch(error => {
+          if (error instanceof AcpError && error.code === -32000) throw error;
+          throw new Error(resumeError, { cause: error });
+        }) : await rpc.request("session/new", { cwd, mcpServers: [] }));
+        if (sessionId && next.sessionId !== sessionId) throw new Error(resumeError);
         if (!sessionId) await writeFile(marker(next.sessionId), "", { mode: 0o600 });
         sessionId = next.sessionId;
+        connection.sessionId = sessionId;
 
         const requested = runOptions.parse(run.providerOptions ?? {});
         let configOptions = next.configOptions;
@@ -156,24 +213,41 @@ export function createDriver({ command, workspace, receipts, helperPath }: {
           configOptions = z.object({ configOptions: z.array(z.unknown()) }).parse(result).configOptions;
           if (configOption(configOptions, id)?.currentValue !== value) throw new Error(`Antigravity did not apply the requested ${id} option`);
         }
-        if (cancelled) throw new Error("Antigravity turn cancelled before generation");
+        if (cancelled || expired) throw new Error("Antigravity turn stopped before generation");
         prompting = acceptingFollowUps = true;
         const result = stopReason.parse(await rpc.request("session/prompt", { sessionId, prompt }, null));
         acceptingFollowUps = false;
         await Promise.allSettled(followUps);
         if (result.stopReason === "end_turn" && !cancelled) return { outcome: "finished", sessionId, error: null };
+        retain = cancelled && !expired && result.stopReason === "cancelled";
         return { outcome: Date.now() >= deadline ? "timed_out" : "failed", sessionId,
-          error: cancelled ? "Antigravity turn cancelled" : `Antigravity turn ended with ${redact(result.stopReason)}` };
+          error: cancelled ? "Antigravity turn cancelled" : `Antigravity turn ended with ${redact(result.stopReason)}`,
+          ...(retain ? { stopEvidence: "turn_cancelled" as const } : {}) };
       } catch (error) {
         const reason = cancelled ? "Antigravity turn cancelled" : error instanceof Error && !(error instanceof z.ZodError)
           ? redact(error.message) : "Invalid Antigravity ACP response";
         return { outcome: Date.now() >= deadline ? "timed_out" : error instanceof AcpError && error.code === -32000 ? "unavailable" : "failed",
           sessionId, error: reason };
       } finally {
+        clearTimeout(deadlineTimer);
         prompting = acceptingFollowUps = false;
-        await rpc.stop();
+        bridge.revoke();
+        connection.update = connection.ask = undefined;
+        if (retain) {
+          parked.set(run.sessionDir, connection);
+          connection.idle = setTimeout(() => {
+            if (parked.get(run.sessionDir) !== connection) return;
+            parked.delete(run.sessionDir);
+            void close(connection).catch(error => console.error(JSON.stringify({ component: "antigravity", event: "idle_close_failed", error: redact(String(error)) })));
+          }, 120_000);
+          connection.idle.unref();
+        } else await close(connection);
       }
     })();
+    deadlineTimer = deadline < Infinity ? setTimeout(() => {
+      expired = true;
+      void close(connection).catch(error => console.error(JSON.stringify({ component: "antigravity", event: "deadline_stop_failed", error: redact(String(error)) })));
+    }, Math.min(2_147_483_647, Math.max(1, deadline - Date.now()))) : undefined;
     return { done, async inject(text: string, images?: Run["images"]) {
       if (!acceptingFollowUps || !sessionId || cancelled || Date.now() >= deadline) {
         throw new ProviderError("conflict", "Antigravity turn is inactive");
@@ -187,15 +261,22 @@ export function createDriver({ command, workspace, receipts, helperPath }: {
     }, abort() {
       return aborting ??= (async () => {
         cancelled = true;
-        if (prompting && sessionId) {
-          try { rpc.cancel(sessionId); }
-          catch (error) { console.error(JSON.stringify({ component: "antigravity", event: "acp_cancel_failed", error: redact(String(error)) })); }
-          const grace = new AbortController();
-          try { await Promise.race([done, delay(2000, undefined, { signal: grace.signal, ref: false })]); }
-          finally { grace.abort(); await rpc.stop(); }
-        } else await rpc.stop();
+        bridge.revoke();
+        if (!prompting || !sessionId) { await done; return; }
+        try {
+          rpc.cancel(sessionId);
+          const confirmed = await Promise.race([done, delay(5000, undefined, { ref: false })]);
+          if (!confirmed) throw new Error("Antigravity turn stop is unconfirmed");
+        } catch (error) {
+          console.error(JSON.stringify({ component: "antigravity", event: "acp_cancel_failed", error: redact(String(error)) }));
+          throw new ProviderError("unknown", "Antigravity turn stop is unconfirmed");
+        }
       })();
     } };
   }
-  return { catalog, start, recoverStop };
+  return { catalog, start, recoverStop, async closeIdle() {
+    const connections = [...parked.values()];
+    parked.clear();
+    await Promise.all(connections.map(close));
+  } };
 }

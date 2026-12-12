@@ -24,6 +24,10 @@ const sessionId = "antigravity-fixture-session";
 const fixture = `#!${process.execPath}
 import { createInterface } from "node:readline";
 import { existsSync } from "node:fs";
+if (process.argv[2] === "plugin") {
+  console.log(JSON.stringify([{ name: "chrona-turn", enabled: true, version: "1.0.0", hooks: ["chrona-turn"], mcpServers: ["chrona"] }]));
+  process.exit(0);
+}
 if (process.env.CHRONA_IPC_TOKEN || !process.argv.includes("--sandbox")) process.exit(9);
 const sessionId = ${JSON.stringify(sessionId)};
 const send = frame => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
@@ -42,8 +46,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     resume = method === "session/resume";
     if (resume && params.sessionId !== sessionId || params.cwd !== process.cwd() || params.mcpServers.length) process.exit(11);
     if (process.cwd().endsWith("workspaces") && !existsSync("logged-in")) send({ id, error: { code: -32000, message: "Authentication required" } });
+    else if (resume && existsSync("native-session-missing")) send({ id, error: { code: -32602 } });
     else {
-      if (!process.cwd().endsWith("workspaces") && params._meta?.antigravity.systemPrompt.append !== "A system instruction") process.exit(12);
+      if (params._meta) process.exit(12);
+      cancelling = false;
       reply(id, { sessionId, configOptions });
     }
   } else if (method === "session/close") reply(id, {});
@@ -165,6 +171,10 @@ test.skipIf(process.platform === "win32")("[AGY-001] [AGY-002] [AGY-003] [AGY-00
   const first = await start("Start", null);
   expect((await settled(first)).outcome).toMatchObject({ outcome: "finished", sessionId });
   expect(events).toContainEqual(expect.objectContaining({ kind: "settled", operationId: first }));
+  const firstSettlement = events.findIndex(event => runtimeEventSchema.parse(event).kind === "settled");
+  expect(events.slice(0, firstSettlement)).toContainEqual(expect.objectContaining({ kind: "output", value: {
+    sequence: 1, from: 0, text: expect.stringMatching(/^Started /),
+  } }));
   immediateAnswer = { decision: "submit", value: 0 };
   const unknown = await start("No tool details", null, join(root, "unknown-tool"));
   expect((await settled(unknown)).outcome).toMatchObject({ outcome: "finished", sessionId });
@@ -179,7 +189,7 @@ test.skipIf(process.platform === "win32")("[AGY-001] [AGY-002] [AGY-003] [AGY-00
   const requestId = await observe(async () => pending.keys().next().value, value => !!value);
   expect(await live()).toMatchObject([{ text: "Resumed", partial: true }]);
   expect(await app.handle("abort", { operationId: resumed })).toEqual({ requested: true });
-  expect((await settled(resumed)).outcome).toMatchObject({ outcome: "failed", sessionId, error: "Antigravity turn cancelled" });
+  expect((await settled(resumed)).outcome).toMatchObject({ outcome: "failed", sessionId, error: "Antigravity turn cancelled", stopEvidence: "turn_cancelled" });
   expect(events).toContainEqual({ kind: "interrupt", requestId });
   expect(pending.size).toBe(0);
   expect(await app.handle("transcript", { sessionDir, limit: 1 })).toMatchObject([{ text: expect.stringContaining("Resumed cancelled") }]);
@@ -194,6 +204,9 @@ test.skipIf(process.platform === "win32")("[AGY-001] [AGY-002] [AGY-003] [AGY-00
   const timed = await start("Wait", sessionId, sessionDir, new Date(Date.now() + 750).toISOString());
   expect((await settled(timed)).outcome).toMatchObject({ outcome: "timed_out" });
   expect(pending.size).toBe(0);
+  await writeFile(join(root, "native-session-missing"), "");
+  expect((await settled(await start("Resume missing session", sessionId))).outcome)
+    .toMatchObject({ outcome: "failed", error: expect.stringContaining("Start a new conversation") });
 }, 20_000);
 
 test.skipIf(process.platform === "win32")("[AGY-001] [AGY-002] [AGY-004] built module registers and relays a Chrona selection to ACP", async () => {

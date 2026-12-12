@@ -215,29 +215,6 @@
               "type": "string"
             }
           },
-          "content": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "dir": {
-                  "type": "string"
-                },
-                "writable": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "name",
-                "dir",
-                "writable"
-              ],
-              "additionalProperties": false
-            }
-          },
           "providerOptions": {
             "type": "object",
             "properties": {},
@@ -318,7 +295,10 @@
                   },
                   "stopEvidence": {
                     "type": "string",
-                    "const": "provider_idle"
+                    "enum": [
+                      "provider_idle",
+                      "turn_cancelled"
+                    ]
                   }
                 },
                 "additionalProperties": false
@@ -1146,7 +1126,9 @@
   "content": false,
   "uses": [
     "agent.register",
-    "runtime-callback.event"
+    "runtime-callback.event",
+    "runtime-callback.before-agent-start",
+    "tool-delegation.invoke"
   ],
   "admin": false,
   "packages": [],
