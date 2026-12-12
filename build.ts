@@ -1,9 +1,9 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { stageModuleMaterial } from "@chrona/provider-kit/shell/module-material";
-import { providerManifest } from "@chrona/provider-kit/shell/manifest";
-import { stageNativePlugin } from "@chrona/provider-kit/shell/native-plugin-material";
+import { stageModuleMaterial } from "@chrona-org/provider-kit/shell/module-material";
+import { providerManifest } from "@chrona-org/provider-kit/shell/manifest";
+import { stageNativePlugin } from "@chrona-org/provider-kit/shell/native-plugin-material";
 import { endpoints, transcriptManifestOutput } from "./schema";
 
 export async function buildModule(output: string) {
@@ -18,8 +18,8 @@ export async function buildModule(output: string) {
     target: "bun", outdir: directory, minify: true, external: ["chrona"] });
   if (!bundle.success) throw new AggregateError(bundle.logs, "Antigravity module build failed");
   const [chronaLicense, kitLicense, zodLicense] = await Promise.all([
-    readFile(fileURLToPath(import.meta.resolve("@chrona/contracts/LICENSE")), "utf8"),
-    readFile(fileURLToPath(import.meta.resolve("@chrona/provider-kit/LICENSE")), "utf8"),
+    readFile(fileURLToPath(import.meta.resolve("@chrona-org/provider-kit/contracts/LICENSE")), "utf8"),
+    readFile(fileURLToPath(import.meta.resolve("@chrona-org/provider-kit/LICENSE")), "utf8"),
     readFile(join(import.meta.dir, "node_modules/zod/LICENSE"), "utf8"),
   ]);
   await Promise.all([

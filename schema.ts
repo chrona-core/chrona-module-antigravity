@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { agentInspectOutput, agentProviderRegisterInput, providerInspectInput, runtimeHealthSchema,
-  runtimeStartSchema, runtimeTranscriptManifestSchema, runtimeTranscriptSchema } from "@chrona/contracts/steward";
-import { injectInput, operationId, remoteStatus } from "@chrona/provider-kit/transport/remote-protocol";
+  runtimeStartSchema, runtimeTranscriptManifestSchema, runtimeTranscriptSchema } from "@chrona-org/provider-kit/contracts";
+import { injectInput, operationId, remoteStatus } from "@chrona-org/provider-kit/transport/remote-protocol";
 
 const operation = z.strictObject({ operationId });
 const page = z.strictObject({ items: runtimeTranscriptSchema, nextCursor: z.string().nullable(), gaps: z.array(z.strictObject({ reason: z.string() })) });

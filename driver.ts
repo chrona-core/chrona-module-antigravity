@@ -3,12 +3,12 @@ import { constants } from "node:fs";
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { providerModelsV1, type ProviderEvents } from "@chrona/contracts/steward";
-import { processCapability } from "@chrona/process";
+import { providerModelsV1, type ProviderEvents } from "@chrona-org/provider-kit/contracts";
+import { processCapability } from "@chrona-org/provider-kit/process";
 import { z } from "zod";
-import { digestOf, ProviderError, redact, type RemoteOutcome } from "@chrona/provider-kit";
-import { localContext, localProcessLauncher } from "@chrona/provider-kit/transport/local";
-import { createNativeTurnBridge, type TurnCallbacks } from "@chrona/provider-kit/shell/native-turn";
+import { digestOf, ProviderError, redact, type RemoteOutcome } from "@chrona-org/provider-kit";
+import { localContext, localProcessLauncher } from "@chrona-org/provider-kit/transport/local";
+import { createNativeTurnBridge, type TurnCallbacks } from "@chrona-org/provider-kit/shell/native-turn";
 import { AcpError, connectAcp } from "./acp";
 import type { endpoints } from "./schema";
 

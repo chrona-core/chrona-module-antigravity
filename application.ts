@@ -1,13 +1,13 @@
-import { createOutput } from "@chrona/provider-kit/shell/output";
+import { createOutput } from "@chrona-org/provider-kit/shell/output";
 import { mkdir, realpath } from "node:fs/promises";
 import { homedir, hostname, platform } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { createOperations, digestOf, openTranscriptStore, ProviderError, redact, runtimeBridge,
-  type RemoteOutcome, type RuntimeCall } from "@chrona/provider-kit";
-import { createDirectoryBrowser } from "@chrona/provider-kit/transport/directories";
-import { createPreviewBridge, readPreview } from "@chrona/provider-kit/transport/preview-bridge";
-import { directoryArgs } from "@chrona/provider-kit/transport/remote-protocol";
+  type RemoteOutcome, type RuntimeCall } from "@chrona-org/provider-kit";
+import { createDirectoryBrowser } from "@chrona-org/provider-kit/transport/directories";
+import { createPreviewBridge, readPreview } from "@chrona-org/provider-kit/transport/preview-bridge";
+import { directoryArgs } from "@chrona-org/provider-kit/transport/remote-protocol";
 import { createDriver, runOptions } from "./driver";
 import { endpoints, registration } from "./schema";
 

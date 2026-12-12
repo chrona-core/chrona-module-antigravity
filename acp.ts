@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
-import type { localProcessLauncher } from "@chrona/provider-kit/transport/local";
+import type { localProcessLauncher } from "@chrona-org/provider-kit/transport/local";
 
 type Child = ReturnType<ReturnType<typeof localProcessLauncher>["launch"]>;
 type Frame = { jsonrpc?: string; id?: number | string; method?: string; params?: unknown; result?: unknown; error?: { code?: number } };

@@ -15,7 +15,7 @@ import { createProviderChannel, createProviderControl } from "../Chrona/packages
 import { liveRuns } from "../Chrona/packages/kernel/src/execution/runs";
 import type { Prisma } from "@chrona/db";
 import type { StewardPorts } from "../Chrona/packages/kernel/src/ports";
-import { agentProviderRegisterInput, runtimeEventSchema } from "@chrona/contracts/steward";
+import { agentProviderRegisterInput, runtimeEventSchema } from "@chrona-org/provider-kit/contracts";
 import { buildProcessHelper } from "../Chrona/packages/process/scripts/build-helper";
 import { createApplication } from "./application";
 import { endpoints } from "./schema";
