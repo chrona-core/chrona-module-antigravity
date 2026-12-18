@@ -9,11 +9,14 @@ import { endpoints, transcriptManifestOutput } from "./schema";
 export async function buildModule(output: string) {
   const directory = resolve(output);
   await mkdir(directory, { recursive: true });
-  const manifest = providerManifest({ name: "antigravity", description: "使用 Chrona 主机上的 Antigravity ACP 运行文本对话。",
+  const base = providerManifest({ name: "antigravity", description: "使用 Chrona 主机上的 Antigravity ACP 运行文本对话。",
     entry: "index.ts", activated: true, keepAlive: true, uses: ["agent.register", "runtime-callback.event", "runtime-callback.before-agent-start", "tool-delegation.invoke"],
     effects: ["network"], data: { schema: 1 }, tests: ["test-entry.ts"] }, {
     ...endpoints, transcript: { ...endpoints.transcript, output: transcriptManifestOutput },
   });
+  const manifest = { manifestVersion: 1, version: "0.1.0", provides: { provider: "1.0.0" }, requires: { "kernel.agent": "^1.0.0" },
+    ...base, tools: base.tools.map(tool => tool.visibility.includes("kernel") || tool.visibility.includes("modules")
+      ? { ...tool, contract: "provider" } : tool) };
   const bundle = await Bun.build({ entrypoints: [join(import.meta.dir, "runtime.ts"), join(import.meta.dir, "material-test.ts")],
     target: "bun", outdir: directory, minify: true, external: ["chrona"] });
   if (!bundle.success) throw new AggregateError(bundle.logs, "Antigravity module build failed");

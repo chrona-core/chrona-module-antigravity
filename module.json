@@ -1,10 +1,19 @@
 {
+  "manifestVersion": 1,
+  "version": "0.1.0",
+  "provides": {
+    "provider": "1.0.0"
+  },
+  "requires": {
+    "kernel.agent": "^1.0.0"
+  },
   "name": "antigravity",
   "description": "使用 Chrona 主机上的 Antigravity ACP 运行文本对话。",
   "entry": "index.ts",
   "tools": [
     {
       "name": "health",
+      "contract": "provider",
       "description": "health",
       "output": {
         "type": "object",
@@ -55,6 +64,7 @@
     },
     {
       "name": "start",
+      "contract": "provider",
       "description": "start",
       "output": {
         "type": "object",
@@ -250,6 +260,7 @@
     },
     {
       "name": "status",
+      "contract": "provider",
       "description": "status",
       "output": {
         "type": "object",
@@ -334,6 +345,7 @@
     },
     {
       "name": "inject",
+      "contract": "provider",
       "description": "inject",
       "output": {
         "type": "object",
@@ -390,6 +402,7 @@
     },
     {
       "name": "abort",
+      "contract": "provider",
       "description": "abort",
       "output": {
         "type": "object",
@@ -423,6 +436,7 @@
     },
     {
       "name": "release",
+      "contract": "provider",
       "description": "release",
       "output": {
         "type": "object",
@@ -456,6 +470,7 @@
     },
     {
       "name": "transcript",
+      "contract": "provider",
       "description": "transcript",
       "output": {
         "anyOf": [
@@ -972,6 +987,7 @@
     },
     {
       "name": "inspect",
+      "contract": "provider",
       "description": "inspect",
       "output": {
         "type": "object",
