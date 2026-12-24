@@ -31,7 +31,7 @@ const permissionRequest = z.object({ sessionId: z.string(), toolCall: toolCallDe
   options: z.array(z.object({ optionId: z.string().min(1), name: z.string().min(1) })).min(1).max(30) });
 export const runOptions = z.strictObject({ model: z.string().min(1).max(500).optional(), thinking: z.string().min(1).max(64).optional() });
 
-type Run = z.infer<typeof endpoints.start.input>;
+type Run = z.infer<typeof endpoints.start.input> & { providerOptions: z.infer<typeof runOptions> };
 type Catalog = z.infer<typeof providerModelsV1>;
 function promptContent(text: string, images: Run["images"], supportsImages: boolean) {
   if (images?.length && !supportsImages) throw new ProviderError("invalid", "This Antigravity CLI does not advertise image input");
@@ -157,9 +157,12 @@ export function createDriver({ command, workspace, receipts, helperPath }: {
     bridge.bind((run.tools ?? []).map(({ reference: _reference, ...tool }) => tool), { ...callbacks, instructions: async () =>
       [run.systemPrompt, ...await callbacks.instructions()].filter(Boolean) });
     connection.update = raw => {
-      const event = textUpdate.safeParse(raw);
       if (!prompting) return;
-      if (event.success && event.data.sessionId === sessionId) onText(event.data.update.content.text);
+      const event = textUpdate.safeParse(raw);
+      if (event.success) {
+        if (event.data.sessionId === sessionId) onText(event.data.update.content.text);
+        return;
+      }
       const update = toolUpdate.safeParse(raw);
       if (update.success && update.data.sessionId === sessionId) {
         const { sessionUpdate: _, ...fields } = update.data.update;
@@ -202,7 +205,7 @@ export function createDriver({ command, workspace, receipts, helperPath }: {
         sessionId = next.sessionId;
         connection.sessionId = sessionId;
 
-        const requested = runOptions.parse(run.providerOptions ?? {});
+        const requested = run.providerOptions;
         let configOptions = next.configOptions;
         for (const [id, value] of Object.entries({ mode: "default", model: run.model || requested.model, thought_level: requested.thinking })) {
           if (!value) continue;

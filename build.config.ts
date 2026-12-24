@@ -1,36 +1,22 @@
+const bunStep = { type: "bun", target: "linux-x64", toolchain: "1.4.5" };
+const sharedInputs = ["bun.lock", "package.json", "schema.ts"];
+
 export const buildConfig = {
-  "steps": [
+  steps: [
     {
-      "type": "bun",
-      "target": "linux-x64",
-      "toolchain": "1.4.5",
-      "entry": "runtime.ts",
-      "inputs": [
-        "acp.ts",
-        "application.ts",
-        "bun.lock",
-        "driver.ts",
-        "package.json",
-        "runtime.ts",
-        "schema.ts"
-      ],
-      "outputs": ["index.ts"]
+      ...bunStep,
+      entry: "runtime.ts",
+      inputs: [...sharedInputs, "acp.ts", "application.ts", "driver.ts", "runtime.ts"],
+      outputs: ["index.ts"],
     },
     {
-      "type": "bun",
-      "target": "linux-x64",
-      "toolchain": "1.4.5",
-      "entry": "material-test.ts",
-      "inputs": [
-        "bun.lock",
-        "material-test.ts",
-        "package.json",
-        "schema.ts"
-      ],
-      "outputs": ["test-entry.ts"]
-    }
+      ...bunStep,
+      entry: "material-test.ts",
+      inputs: [...sharedInputs, "material-test.ts"],
+      outputs: ["test-entry.ts"],
+    },
   ],
-  "assets": [
+  assets: [
     {
       "path": "native-plugin/chrona-turn/bridge.mjs",
       "sha256": "01efc05c2cc88b8f5e6815008eb8299143c6ca361530f5b76684fee97409eae6"

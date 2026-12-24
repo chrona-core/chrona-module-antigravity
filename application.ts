@@ -59,15 +59,12 @@ export async function createApplication(data: string, call: RuntimeCall, {
       return healthState(error instanceof z.ZodError ? "Antigravity returned an incompatible ACP response." : redact(String(error), [], 300));
     }
   }
-  async function publish(id: string, outcome: RemoteOutcome, callbacks: string) {
-    await bridge.event(callbacks, { kind: "settled", operationId: id, outcome });
-  }
   async function settle(id: string, outcome: RemoteOutcome, callbacks?: string) {
     if (operations.status(id).outcome) return;
     operations.record(id, { kind: "settled", outcome });
     const entry = active.get(id);
     if (entry && contexts.get(entry.sessionDir) === id) contexts.delete(entry.sessionDir);
-    if (callbacks) await publish(id, outcome, callbacks);
+    if (callbacks) await bridge.event(callbacks, { kind: "settled", operationId: id, outcome });
   }
   async function status(id: string) {
     const state = operations.status(id);
@@ -82,15 +79,17 @@ export async function createApplication(data: string, call: RuntimeCall, {
     const run = endpoints.start.input.parse(raw);
     const { operationId: id, callbacks, sessionDir } = run;
     const digest = digestOf(run);
-    if (operations.claimed(id, digest)) return { operationId: id };
-    if (closing || contexts.has(sessionDir)) throw new ProviderError("conflict", "Antigravity conversation is busy or the module is stopping");
-    operations.claim(id, digest);
+    if (closing || contexts.has(sessionDir)) {
+      if (operations.claimed(id, digest)) return { operationId: id };
+      throw new ProviderError("conflict", "Antigravity conversation is busy or the module is stopping");
+    }
+    if (!operations.claim(id, digest)) return { operationId: id };
     contexts.set(sessionDir, id);
     const entry: Active = { turn: Promise.resolve(undefined), done: Promise.resolve(), text: "", sessionDir };
     active.set(id, entry);
     let launched = false;
-    const output = callbacks ? createOutput(value => bridge.event(callbacks, { kind: "output", value }),
-      error => report("output_delivery_failed", error)) : undefined;
+    const output = createOutput(value => bridge.event(callbacks, { kind: "output", value }),
+      error => report("output_delivery_failed", error));
     entry.turn = Promise.resolve().then(async () => {
       const options = runOptions.safeParse(run.providerOptions ?? {});
       const error = !options.success ? "Invalid Antigravity model or thinking options"
@@ -101,12 +100,12 @@ export async function createApplication(data: string, call: RuntimeCall, {
         await settle(id, { outcome: "unavailable", sessionId: null, error }, callbacks);
         return undefined;
       }
-      return driver.start(run, launchId => {
+      return driver.start({ ...run, providerOptions: options.data! }, launchId => {
         operations.markLaunched(id, launchId);
         launched = true;
       }, chunk => {
         entry.text += chunk;
-        output?.append(chunk);
+        output.append(chunk);
       }, (value, signal) => bridge.question(callbacks, value, signal, report), bridge.turn(callbacks, run.tools));
     });
     entry.done = entry.turn.then(async turn => {
@@ -128,7 +127,7 @@ export async function createApplication(data: string, call: RuntimeCall, {
           outcome = { ...outcome, outcome: "failed", error: "Antigravity transcript could not be saved" };
         }
       }
-      await output?.close();
+      await output.close();
       entry.text = "";
       await settle(id, outcome, callbacks);
     }).catch(async error => {
