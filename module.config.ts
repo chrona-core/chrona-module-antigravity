@@ -1,11 +1,12 @@
-{
+export const moduleConfig = {
   "manifestVersion": 1,
   "version": "0.1.0",
   "provides": {
     "provider": "1.0.0"
   },
   "requires": {
-    "kernel.agent": "^1.0.0"
+    "kernel.agent": "^1.0.0",
+    "kernel.lifecycle": "^1.1.0"
   },
   "name": "antigravity",
   "description": "使用 Chrona 主机上的 Antigravity ACP 运行文本对话。",
@@ -1138,7 +1139,7 @@
     }
   ],
   "keepAlive": true,
-  "activated": true,
+  "register": true,
   "content": false,
   "uses": [
     "agent.register",
@@ -1158,5 +1159,15 @@
   },
   "tests": [
     "test-entry.ts"
-  ]
-}
+  ],
+  "metadata": {
+    "schema": 1,
+    "title": "Antigravity",
+    "titleZh": "Antigravity",
+    "description": "通过本机 Antigravity CLI 运行对话。",
+    "descriptionEn": "Run conversations through a local Antigravity CLI.",
+    "category": "Providers",
+    "categoryZh": "执行提供方",
+    "icon": "terminal"
+  }
+};

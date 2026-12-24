@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { access, cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { buildModule } from "./build";
+import { moduleContext } from "../Chrona/packages/kernel/src/modules/module-context";
+import { buildGeneration } from "../Chrona/packages/kernel/src/modules/generation-store";
+import { activateGeneration } from "../Chrona/packages/kernel/src/modules/module-generation";
 import { createScriptSandbox } from "../Chrona/packages/host/src/runtime/script-sandbox";
 import { testDb } from "../Chrona/packages/kernel/src/__testing__/test-db";
 import { listAgentProviders, callProviderEndpoint, selectAgentProvider } from "../Chrona/packages/kernel/src/agent/agent-provider";
@@ -213,12 +215,11 @@ test.skipIf(process.platform === "win32")("[AGY-001] [AGY-002] [AGY-004] built m
   await using cleanup = new AsyncDisposableStack();
   const root = await realpath(await mkdtemp(join(import.meta.dir, ".host-test-")));
   cleanup.defer(() => rm(root, { recursive: true, force: true }));
-  const dataDir = join(root, "data"), resources = join(root, "releases"), material = join(resources, "antigravity");
+  const dataDir = join(root, "data"), resources = resolve(import.meta.dir, "../release"), material = join(resources, "antigravity");
   const helper = await guardian(root);
   const command = join(root, "antigravity");
   await writeFile(command, fixture.replace('!existsSync("logged-in")', 'false'), { mode: 0o700 });
   await mkdir(dataDir);
-  await buildModule(material);
   const db = testDb({ injectedAgent: false });
   const database = (await db.$queryRawUnsafe<{ name: string; file: string }[]>("PRAGMA database_list")).find(item => item.name === "main")!.file;
   cleanup.defer(async () => { await db.$disconnect(); await rm(dirname(database), { recursive: true, force: true }); });
@@ -233,11 +234,14 @@ test.skipIf(process.platform === "win32")("[AGY-001] [AGY-002] [AGY-004] built m
   const platformDir = join(dataDir, "platform");
   await storeVersionMaterial(platformDir, await snapshotModuleMaterial(resources, "antigravity", { verifyTree: true }));
   await cp(material, join(platformDir, "store", release.hash), { recursive: true });
-  const module = await db.module.create({ data: { workspaceId: workspace.id, name: "antigravity", status: "active", activeHash: release.hash } });
+  const module = await db.module.create({ data: { workspaceId: workspace.id, name: "antigravity", status: "paused", dataSchema: release.manifest.data.schema } });
   await db.moduleVersion.create({ data: { moduleId: module.id, hash: release.hash, source: "external", manifest: release.manifest, status: "approved", intent: {}, report: {} } });
-  const applicationData = join(platformDir, "data", module.id);
-  await mkdir(applicationData, { recursive: true });
-  await writeFile(join(applicationData, "antigravity-command"), command);
+  const context = moduleContext(ports, workspace.id);
+  const modules = { antigravity: { settings: { command } } };
+  const target = await buildGeneration(context, { sources: {
+    "chrona.config.ts": "export const systemConfig = " + JSON.stringify({ modules }) + ";",
+  } }, { antigravity: release.hash });
+  await activateGeneration(context, target.id);
   const supervisor = moduleSupervisor(ports);
   cleanup.defer(() => supervisor.stop());
   await supervisor.start();
@@ -248,8 +252,9 @@ test.skipIf(process.platform === "win32")("[AGY-001] [AGY-002] [AGY-004] built m
     .toMatchObject({ data: { defaultModel: "fixture" } });
 
   const token = randomUUID(), deadline = new Date(Date.now() + 10_000), sessionDir = join(root, "sessions");
+  const owner = await db.agentContext.create({ data: { workspaceId: workspace.id, ownerId: "owner", moduleId: module.id, hash: release.hash } });
   const run = await db.run.create({ data: { id: randomUUID(), workspaceId: workspace.id, lane: "foreground", trigger: "message",
-    status: "running", provider: "antigravity", tokenHash: createHash("sha256").update(token).digest("hex"), cwd: root, prompt: "Fixture",
+    status: "running", sessionId: owner.id, provider: "antigravity", tokenHash: createHash("sha256").update(token).digest("hex"), cwd: root, prompt: "Fixture",
     deadlineAt: deadline, leaseUntil: deadline } });
   await db.agentRunProvider.create({ data: { runId: run.id, providerId: binding.providerId, moduleId: binding.moduleId, hash: binding.hash,
     revision: binding.revision, declaration: binding.declaration as Prisma.InputJsonValue, providerOptions: { thinking: "low" }, kind: "conversation" } });
